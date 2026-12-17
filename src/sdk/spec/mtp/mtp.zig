@@ -3433,7 +3433,7 @@ pub fn greedyTop1(s: mlx.mlx_stream, logits: mlx.mlx_array) !?mlx.mlx_array {
     const dtype = mlx.mlx_array_dtype(logits);
     if (dtype != .bfloat16 and !(sh[1] == 1 and dtype == .float32)) return null;
     const gpu = @import("../../../mlx/device.zig").device();
-    if (!gpu.nax or gpu.dies != 2) return null;
+    if (!gpu.nax) return null;
     const ids = try runTopIds(s, logits, sh[1], sh[2], 1);
     defer _ = mlx.mlx_array_free(ids);
     var out = mlx.mlx_array_new();
@@ -5319,4 +5319,39 @@ test "mtp: maskRows preserves bfloat16 dtype" {
     try testing.expect(got[1] == -std.math.inf(f32));
     try testing.expect(got[4] == -std.math.inf(f32));
     try testing.expect(got[7] == -std.math.inf(f32));
+}
+
+
+test "greedyTop1 on a NAX GPU: argmax of every row, lowest id on ties" {
+    if (mlx.noGpuBackend() or mlx.virtualGpu()) return error.SkipZigTest;
+    if (!@import("../../../mlx/device.zig").device().nax) return error.SkipZigTest;
+    const s = mlx.gpuStream();
+    const V: usize = 248320;
+    for ([_]usize{ 1, 3, 8 }) |S| {
+        const data = try testing.allocator.alloc(f32, S * V);
+        defer testing.allocator.free(data);
+        var prng = std.Random.DefaultPrng.init(S);
+        for (data) |*x| x.* = prng.random().float(f32) * 8.0;
+        var want: [8]i32 = undefined;
+        for (0..S) |r| {
+            const lo = (r * 7919 + 101) % (V / 2);
+            const hi = lo + V / 3 + r;
+            data[r * V + hi] = 16.0;
+            data[r * V + lo] = 16.0;
+            want[r] = @intCast(lo);
+        }
+        const host = mlx.mlx_array_new_data(data.ptr, &[_]c_int{ 1, @intCast(S), @intCast(V) }, 3, .float32);
+        defer _ = mlx.mlx_array_free(host);
+        var x = mlx.mlx_array_new();
+        defer _ = mlx.mlx_array_free(x);
+        try mlx.check(mlx.mlx_astype(&x, host, .bfloat16, s));
+        const ids = (try greedyTop1(s, x)) orelse return error.TestExpectedFastPath;
+        defer _ = mlx.mlx_array_free(ids);
+        var got = mlx.mlx_array_new();
+        defer _ = mlx.mlx_array_free(got);
+        try mlx.check(mlx.mlx_astype(&got, ids, .int32, s));
+        try mlx.check(mlx.mlx_array_eval(got));
+        try testing.expectEqualSlices(c_int, &[_]c_int{ 1, @intCast(S) }, mlx.getShape(got));
+        try testing.expectEqualSlices(i32, want[0..S], mlx.mlx_array_data_int32(got).?[0..S]);
+    }
 }
