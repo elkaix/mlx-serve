@@ -5321,7 +5321,6 @@ test "mtp: maskRows preserves bfloat16 dtype" {
     try testing.expect(got[7] == -std.math.inf(f32));
 }
 
-
 test "greedyTop1 on a NAX GPU: argmax of every row, lowest id on ties" {
     if (mlx.noGpuBackend() or mlx.virtualGpu()) return error.SkipZigTest;
     if (!@import("../../../mlx/device.zig").device().nax) return error.SkipZigTest;
@@ -5342,16 +5341,19 @@ test "greedyTop1 on a NAX GPU: argmax of every row, lowest id on ties" {
         }
         const host = mlx.mlx_array_new_data(data.ptr, &[_]c_int{ 1, @intCast(S), @intCast(V) }, 3, .float32);
         defer _ = mlx.mlx_array_free(host);
-        var x = mlx.mlx_array_new();
-        defer _ = mlx.mlx_array_free(x);
-        try mlx.check(mlx.mlx_astype(&x, host, .bfloat16, s));
-        const ids = (try greedyTop1(s, x)) orelse return error.TestExpectedFastPath;
-        defer _ = mlx.mlx_array_free(ids);
-        var got = mlx.mlx_array_new();
-        defer _ = mlx.mlx_array_free(got);
-        try mlx.check(mlx.mlx_astype(&got, ids, .int32, s));
-        try mlx.check(mlx.mlx_array_eval(got));
-        try testing.expectEqualSlices(c_int, &[_]c_int{ 1, @intCast(S) }, mlx.getShape(got));
-        try testing.expectEqualSlices(i32, want[0..S], mlx.mlx_array_data_int32(got).?[0..S]);
+        for ([_]mlx.mlx_dtype{ .bfloat16, .float32 }) |dt| {
+            if (dt == .float32 and S != 1) continue;
+            var x = mlx.mlx_array_new();
+            defer _ = mlx.mlx_array_free(x);
+            try mlx.check(mlx.mlx_astype(&x, host, dt, s));
+            const ids = (try greedyTop1(s, x)) orelse return error.TestExpectedFastPath;
+            defer _ = mlx.mlx_array_free(ids);
+            var got = mlx.mlx_array_new();
+            defer _ = mlx.mlx_array_free(got);
+            try mlx.check(mlx.mlx_astype(&got, ids, .int32, s));
+            try mlx.check(mlx.mlx_array_eval(got));
+            try testing.expectEqualSlices(c_int, &[_]c_int{ 1, @intCast(S) }, mlx.getShape(got));
+            try testing.expectEqualSlices(i32, want[0..S], mlx.mlx_array_data_int32(got).?[0..S]);
+        }
     }
 }
